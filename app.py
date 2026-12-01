@@ -207,8 +207,8 @@ with st.sidebar:
 
     only_today = st.toggle(
         "Only leagues with fixtures on this date",
-        value=True,
-        help="Strongly recommended with 700+ leagues",
+        value=False,
+        help="Leave OFF to always run your selected leagues and show their predictions.",
     )
     download_fresh = st.toggle("Download fresh data", value=True)
 
@@ -380,11 +380,13 @@ if preds_df is not None and not preds_df.empty:
                 pd.to_numeric(display[c], errors="coerce") * 100
             ).round(1).astype(str) + "%"
 
-    row_colors = ["#15202b", "#1a2733", "#1e2d3d", "#243447"]
+    # Alternating row colours: grey, green, blue, red/yellow-tint
+    row_colors = ["#3d4450", "#1b4332", "#1e3a5f", "#5c3d1a"]
+    text_colors = ["#f0f0f0", "#d8f3dc", "#d0e3ff", "#ffe8c8"]
 
     def _style_rows(row):
-        color = row_colors[row.name % 4]
-        return [f"background-color: {color}; color: #e8e8e8"] * len(row)
+        i = row.name % 4
+        return [f"background-color: {row_colors[i]}; color: {text_colors[i]}"] * len(row)
 
     styled = (
         display.style
@@ -411,3 +413,4 @@ if summary:
     c1.metric("Leagues OK", summary.get("success", "–"))
     c2.metric("Skipped", summary.get("skipped", "–"))
     c3.metric("Target", summary.get("target_date", target_str))
+
