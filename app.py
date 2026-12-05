@@ -1,5 +1,6 @@
 """
-Streamlit frontend for Football Stats Chrome (Dixon-Coles v2, SStats data)
+Streamlit frontend for Football Stats Chrome (Dixon-Coles v2, SStats, 724 leagues)
+Same behaviour as the working first app.
 Run locally:  streamlit run app.py
 Deploy:       push to GitHub → Streamlit Community Cloud
 """
@@ -14,6 +15,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+# Make project root importable
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
@@ -29,6 +31,9 @@ from src.utils import (
     save_active_leagues,
 )
 
+# ---------------------------------------------------------------------------
+# Page config – mobile friendly
+# ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="Football Value Bets (Chrome)",
     page_icon="⚽",
@@ -36,6 +41,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Custom CSS for better mobile readability + sticky table header
 st.markdown(
     """
     <style>
@@ -50,6 +56,8 @@ st.markdown(
         background: linear-gradient(135deg, #0d1f12 0%, #0e1117 100%);
     }
     .no-bet {color: #888; font-style: italic;}
+
+    /* Sticky header for the predictions table */
     div[data-testid="stDataFrame"] thead tr th {
         position: sticky;
         top: 0;
@@ -58,11 +66,19 @@ st.markdown(
         color: #e0e0e0 !important;
         border-bottom: 2px solid #69f0ae !important;
     }
+    div[data-testid="stDataFrame"] thead {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 def _today_utc() -> str:
     return datetime.now(timezone.utc).date().strftime("%Y-%m-%d")
@@ -70,10 +86,10 @@ def _today_utc() -> str:
 
 @st.cache_data(show_spinner=False)
 def load_all_league_options():
+    """Return (all_league_dicts, name_to_league, default_selected_names)."""
     all_leagues = get_all_leagues("leagues.yaml")
     name_to_league = {lg["name"]: lg for lg in all_leagues}
-    # With 700+ leagues, default to empty so the user must choose
-    # (YAML has almost everything enabled)
+    # 724 leagues — do NOT pre-select hundreds; start empty (same UX as picking in first app)
     default_names: list[str] = []
     return all_leagues, name_to_league, default_names
 
@@ -85,6 +101,10 @@ def run_pipeline(
     target_date: str | None,
     progress_callback=None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """
+    Core pipeline. Only runs the leagues the user selected.
+    If only_today is True, further filters to leagues that actually have fixtures.
+    """
     if target_date is None:
         target_date = _today_utc()
 
@@ -98,7 +118,9 @@ def run_pipeline(
     leagues = list(selected_leagues)
 
     if only_today and leagues:
+        # Keep only those that have fixtures on the target date
         with_fixtures = find_leagues_with_matches_today(leagues, target_date=target_date)
+        # Preserve order / user selection as much as possible
         fixture_ids = {lg["id"] for lg in with_fixtures}
         leagues = [lg for lg in leagues if lg["id"] in fixture_ids]
         save_active_leagues(leagues, target_date=target_date)
@@ -166,6 +188,7 @@ def run_pipeline(
     bets = apply_daily_cap(all_bets, bet_settings)
     bets_df = pd.DataFrame(bets) if bets else pd.DataFrame()
 
+    # Persist latest CSVs
     PRED_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     if not preds_df.empty:
@@ -193,37 +216,50 @@ def load_cached_results() -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 # ---------------------------------------------------------------------------
-# Sidebar
+# Sidebar controls
 # ---------------------------------------------------------------------------
 all_leagues, name_to_league, default_names = load_all_league_options()
 all_names = sorted(name_to_league.keys())
 
 with st.sidebar:
     st.title("⚽ Controls")
-    st.caption("Football Stats Chrome · Dixon-Coles · SStats")
+    st.caption("Football Stats Chrome · Dixon-Coles · 724 leagues")
 
-    target = st.date_input("Target date", value=date.today())
+    target = st.date_input(
+        "Target date",
+        value=date.today(),
+        help="UTC date used for fixtures",
+    )
     target_str = target.strftime("%Y-%m-%d")
 
     only_today = st.toggle(
         "Only leagues with fixtures on this date",
         value=False,
-        help="Leave OFF to always run your selected leagues and show their predictions.",
+        help="Leave OFF to always run your selected leagues. Turn ON only if you want to auto-skip leagues with no fixtures that day.",
     )
-    download_fresh = st.toggle("Download fresh data", value=True)
+    download_fresh = st.toggle(
+        "Download fresh data",
+        value=True,
+        help="Turn off to reuse CSVs already in data/raw (faster)",
+    )
 
     st.divider()
     st.subheader("Leagues to run")
-    st.caption(f"{len(all_names)} leagues available — select only a few")
+    st.caption(f"{len(all_names)} leagues available — select only a few on free hosting")
 
-    col_a, col_b = st.columns(2)
+    # Quick action buttons
+    col_a, col_b, col_c = st.columns(3)
     with col_a:
+        if st.button("All", use_container_width=True):
+            st.session_state["selected_leagues"] = all_names
+    with col_b:
         if st.button("Clear", use_container_width=True):
             st.session_state["selected_leagues"] = []
-    with col_b:
+    with col_c:
         if st.button("None", use_container_width=True):
             st.session_state["selected_leagues"] = []
 
+    # Initialise session state once
     if "selected_leagues" not in st.session_state:
         st.session_state["selected_leagues"] = default_names
 
@@ -231,15 +267,21 @@ with st.sidebar:
         "Select leagues",
         options=all_names,
         default=st.session_state["selected_leagues"],
-        help="Only selected leagues are processed. Keep the list small on free hosting.",
+        help="Only the leagues you tick here will be processed",
         key="league_multiselect",
     )
+    # Keep session state in sync
     st.session_state["selected_leagues"] = selected_names
+
     st.caption(f"{len(selected_names)} league(s) selected")
 
     st.divider()
     st.subheader("Odds (optional)")
-    uploaded = st.file_uploader("Upload odds.csv", type=["csv"])
+    uploaded = st.file_uploader(
+        "Upload odds.csv",
+        type=["csv"],
+        help="Columns: Date, HomeTeam, AwayTeam, Market, Odds",
+    )
     if uploaded is not None:
         odds_path = ROOT / "data" / "odds.csv"
         odds_path.parent.mkdir(parents=True, exist_ok=True)
@@ -248,22 +290,29 @@ with st.sidebar:
 
     st.divider()
     run_btn = st.button("🚀 Run predictions", type="primary", use_container_width=True)
-    st.caption("⚠️ Only risk money you can afford to lose.")
+
+    st.divider()
+    st.caption(
+        "⚠️ No model guarantees profit. Only risk money you can afford to lose."
+    )
 
 # ---------------------------------------------------------------------------
-# Main
+# Main area
 # ---------------------------------------------------------------------------
 st.title("Football Value Bet Finder (Chrome)")
 st.markdown(
-    f"Target: **{target_str}** · Selected: **{len(selected_names)}** · "
+    f"Target date: **{target_str}** · "
+    f"Selected: **{len(selected_names)}** leagues · "
     f"{'fixtures filter ON' if only_today else 'fixtures filter OFF'}"
 )
 
+# Resolve selected league dicts
 selected_leagues = [name_to_league[n] for n in selected_names if n in name_to_league]
 
+# Run or show cached
 if run_btn:
     if not selected_leagues:
-        st.warning("Select at least one league in the sidebar.")
+        st.warning("Please select at least one league in the sidebar.")
         st.stop()
 
     progress = st.progress(0, text="Starting…")
@@ -274,7 +323,7 @@ if run_btn:
         status.info(f"Processing **{name}** ({i}/{n})")
 
     try:
-        with st.spinner("Running pipeline…"):
+        with st.spinner("Running pipeline (download → train → predict)…"):
             preds_df, bets_df, summary = run_pipeline(
                 selected_leagues=selected_leagues,
                 download_fresh=download_fresh,
@@ -284,7 +333,8 @@ if run_btn:
             )
         progress.progress(1.0, text="Done")
         status.success(
-            f"Finished · {summary['success']} OK · {summary['skipped']} skipped"
+            f"Finished · {summary['success']} leagues OK · "
+            f"{summary['skipped']} skipped"
         )
         st.session_state["preds"] = preds_df
         st.session_state["bets"] = bets_df
@@ -294,6 +344,7 @@ if run_btn:
         st.code(traceback.format_exc())
         st.stop()
 else:
+    # Try to show last run
     if "preds" not in st.session_state:
         preds_df, bets_df = load_cached_results()
         st.session_state["preds"] = preds_df
@@ -303,13 +354,16 @@ else:
     bets_df = st.session_state.get("bets", pd.DataFrame())
     summary = st.session_state.get("summary", {})
 
-# Value bets
+# ---------------------------------------------------------------------------
+# Value bets (most important)
+# ---------------------------------------------------------------------------
 st.header("🎯 Value bets")
+
 if bets_df is not None and not bets_df.empty:
     bs = summary.get("bet_settings", DEFAULT_SETTINGS)
     st.caption(
         f"Bankroll {bs.get('bankroll', 100):.0f} · "
-        f"max {bs.get('max_stake_pct', 0.015):.1%} / bet · "
+        f"max {bs.get('max_stake_pct', 0.015):.1%} per bet · "
         f"max {bs.get('max_daily_exposure_pct', 0.05):.0%} daily"
     )
     for _, b in bets_df.iterrows():
@@ -329,46 +383,81 @@ if bets_df is not None and not bets_df.empty:
             """,
             unsafe_allow_html=True,
         )
+    csv = bets_df.to_csv(index=False).encode("utf-8")
     st.download_button(
         "Download value bets CSV",
-        data=bets_df.to_csv(index=False).encode("utf-8"),
+        data=csv,
         file_name="value_bets.csv",
         mime="text/csv",
     )
 else:
     st.markdown(
-        '<p class="no-bet">No value bets cleared the filters.</p>',
+        '<p class="no-bet">No value bets cleared the filters. '
+        "That is usually the correct outcome.</p>",
         unsafe_allow_html=True,
     )
     st.info(
-        "Upload bookmaker odds via the sidebar, or compare Fair_* columns "
-        "with real odds yourself."
+        "Tips: upload bookmaker odds via the sidebar, or use the **Fair_*** columns "
+        "below and only bet when real odds are clearly higher than fair odds."
     )
 
+# ---------------------------------------------------------------------------
 # Predictions table
+# ---------------------------------------------------------------------------
 st.header("📊 All predictions")
+
 if preds_df is not None and not preds_df.empty:
+    # Friendly column order + the extra markets the user requested
     preferred_cols = [
-        "Date", "League", "HomeTeam", "AwayTeam",
-        "MostLikely", "TopProb", "HomeXG", "AwayXG",
-        "H", "D", "A",
-        "Over15", "Over25", "Under35",
-        "HomeOver15", "AwayOver15", "BTTS_Yes",
-        "Fair_H", "Fair_D", "Fair_A",
-        "Fair_Over15", "Fair_Over25", "Fair_Under35",
-        "Fair_HomeOver15", "Fair_AwayOver15",
-        "ModelQuality", "ApprovedMarkets", "NewTeam",
+        "Date",
+        "League",
+        "HomeTeam",
+        "AwayTeam",
+        "MostLikely",
+        "TopProb",
+        "HomeXG",
+        "AwayXG",
+        "H",
+        "D",
+        "A",
+        "Over15",          # over_1.5
+        "Over25",
+        "Under35",         # under_3.5
+        "HomeOver15",      # home_over_1.5
+        "AwayOver15",      # away_over_1.5
+        "BTTS_Yes",
+        "Fair_H",
+        "Fair_D",
+        "Fair_A",
+        "Fair_Over15",
+        "Fair_Over25",
+        "Fair_Under35",
+        "Fair_HomeOver15",
+        "Fair_AwayOver15",
+        "ModelQuality",
+        "ApprovedMarkets",
+        "NewTeam",
     ]
     show_cols = [c for c in preferred_cols if c in preds_df.columns]
+
     display = preds_df[show_cols].copy()
+
+    # Rename for clearer headers on the phone
     rename_map = {
-        "Over15": "Over 1.5", "Over25": "Over 2.5", "Under35": "Under 3.5",
-        "HomeOver15": "Home Over 1.5", "AwayOver15": "Away Over 1.5",
+        "Over15": "Over 1.5",
+        "Over25": "Over 2.5",
+        "Under35": "Under 3.5",
+        "HomeOver15": "Home Over 1.5",
+        "AwayOver15": "Away Over 1.5",
         "BTTS_Yes": "BTTS Yes",
-        "Fair_Over15": "Fair Over 1.5", "Fair_Under35": "Fair Under 3.5",
-        "Fair_HomeOver15": "Fair Home O1.5", "Fair_AwayOver15": "Fair Away O1.5",
+        "Fair_Over15": "Fair Over 1.5",
+        "Fair_Under35": "Fair Under 3.5",
+        "Fair_HomeOver15": "Fair Home O1.5",
+        "Fair_AwayOver15": "Fair Away O1.5",
     }
     display = display.rename(columns=rename_map)
+
+    # Format probability columns as percentages
     pct_cols = [
         "TopProb", "H", "D", "A",
         "Over 1.5", "Over 2.5", "Under 3.5",
@@ -376,13 +465,11 @@ if preds_df is not None and not preds_df.empty:
     ]
     for c in pct_cols:
         if c in display.columns:
-            display[c] = (
-                pd.to_numeric(display[c], errors="coerce") * 100
-            ).round(1).astype(str) + "%"
+            display[c] = (pd.to_numeric(display[c], errors="coerce") * 100).round(1).astype(str) + "%"
 
-    # Alternating row colours: grey, green, blue, red/yellow-tint
-    row_colors = ["#3d4450", "#1b4332", "#1e3a5f", "#5c3d1a"]
-    text_colors = ["#f0f0f0", "#d8f3dc", "#d0e3ff", "#ffe8c8"]
+    # Clear alternating colours: grey, green, blue, red
+    row_colors = ["#3d4450", "#1b4332", "#1e3a5f", "#5c1a1a"]
+    text_colors = ["#f0f0f0", "#d8f3dc", "#d0e3ff", "#ffd6d6"]
 
     def _style_rows(row):
         i = row.name % 4
@@ -393,24 +480,35 @@ if preds_df is not None and not preds_df.empty:
         .apply(_style_rows, axis=1)
         .set_properties(**{"font-size": "0.82rem", "border-color": "#2a3a4a"})
     )
+
     st.dataframe(
         styled,
         use_container_width=True,
         hide_index=True,
         height=min(480, 48 + 36 * len(display)),
     )
+
+    csv = preds_df.to_csv(index=False).encode("utf-8")
     st.download_button(
         "Download full predictions CSV",
-        data=preds_df.to_csv(index=False).encode("utf-8"),
+        data=csv,
         file_name="predictions.csv",
         mime="text/csv",
     )
 else:
-    st.write("No predictions yet. Select leagues and press **Run predictions**.")
+    st.write("No predictions yet. Select leagues in the sidebar and press **Run predictions**.")
+    st.info(
+        "If you already ran and still see nothing: "
+        "1) Make sure the fixtures filter is **OFF**, "
+        "2) Try another league, "
+        "3) The API may have returned no upcoming fixtures for that league."
+    )
 
+# ---------------------------------------------------------------------------
+# Quick stats
+# ---------------------------------------------------------------------------
 if summary:
     c1, c2, c3 = st.columns(3)
     c1.metric("Leagues OK", summary.get("success", "–"))
     c2.metric("Skipped", summary.get("skipped", "–"))
     c3.metric("Target", summary.get("target_date", target_str))
-
